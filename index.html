@@ -46,41 +46,64 @@ button[disabled],input[disabled]{opacity:.6;cursor:progress}
                                    {name: 'AES-GCM', length: 256}, false, ['decrypt']);
   }
   const unlock = (key, buf) => crypto.subtle.decrypt({name: 'AES-GCM', iv: new Uint8Array(buf, 0, 12)}, key, new Uint8Array(buf, 12));
-  async function get(url, onBytes) {
-    const r = await fetch(url);
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    if (!onBytes || !r.body) return r.arrayBuffer();
-    const rd = r.body.getReader(), parts = []; let n = 0;
-    for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); n += value.length; onBytes(value.length); }
-    const out = new Uint8Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
-    return out.buffer;
+  const have = {}; let page = null, running = false;      // files already unlocked survive a second try
+  const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+  async function get(url, onBytes) {                          // retries by itself: GitHub Pages sometimes answers 503
+    for (let a = 1; ; a++) {
+      let n = 0;
+      try {
+        const r = await fetch(url, a > 1 ? {cache: 'reload'} : undefined);
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        if (!onBytes || !r.body) return await r.arrayBuffer();
+        const rd = r.body.getReader(), parts = [];
+        for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); n += value.length; onBytes(value.length); }
+        const out = new Uint8Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
+        return out.buffer;
+      } catch (err) {
+        if (onBytes && n) onBytes(-n);                         // take back the bytes of the failed try
+        if (a >= 5) throw err;
+        await sleep(500 * a * a);
+      }
+    }
   }
   $('f').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (running) return;
     const pass = $('p').value; if (!pass) return;
-    busy(true); msg('Checking the passcode…');
+    running = true; busy(true); msg('Checking the passcode…');
     let key, man;
     try { key = await keyFrom(pass); man = JSON.parse(new TextDecoder().decode(await unlock(key, await get('v/m.bin')))); }
     catch (err) {
-      busy(false); $('p').select();
-      msg(err && err.name === 'OperationError' ? 'That passcode does not open the talk.' : 'Could not reach the talk (' + (err && err.message || err) + '). Try again.', true);
+      running = false; busy(false); $('p').select();
+      msg(err && err.name === 'OperationError' ? 'That passcode does not open the talk.' : 'Could not reach the talk (' + (err && err.message || err) + '). Press Open again.', true);
       return;
     }
     $('p').value = '';
-    const todo = Object.entries(man.files), map = {}; let got = 0, html = '';
-    const show = () => { msg('Unlocking the talk: ' + Math.round(got / 1e6) + ' of ' + Math.round(man.total / 1e6) + ' MB');
-                         $('fill').style.width = Math.min(100, 100 * got / man.total).toFixed(1) + '%'; };
+    const all = Object.entries(man.files), isDone = ([rel]) => rel === '#page' ? page !== null : !!have[rel];
+    const todo = all.filter((x) => !isDone(x));
+    let got = all.filter(isDone).reduce((s, [, f]) => s + f[2] + 28, 0), failed = null;
+    const show = () => { if (failed) return;
+      msg('Unlocking the talk: ' + Math.round(got / 1e6) + ' of ' + Math.round(man.total / 1e6) + ' MB');
+      $('fill').style.width = Math.min(100, 100 * got / man.total).toFixed(1) + '%'; };
     show();
     const one = async ([rel, [id, type]]) => {
       const plain = await unlock(key, await get('v/' + id + '.bin', (k) => { got += k; show(); }));
-      if (rel === '#page') html = new TextDecoder().decode(plain);
-      else map[rel] = URL.createObjectURL(new Blob([plain], {type}));
+      if (rel === '#page') page = new TextDecoder().decode(plain);
+      else have[rel] = URL.createObjectURL(new Blob([plain], {type}));
     };
-    try { await Promise.all(Array.from({length: 4}, async () => { while (todo.length) await one(todo.shift()); })); }
-    catch (err) { busy(false); msg('Could not unlock the talk (' + (err && err.message || err) + '). Reload the page and try again.', true); return; }
+    await Promise.all(Array.from({length: 4}, async () => {
+      while (todo.length && !failed) { const it = todo.shift(); try { await one(it); } catch (err) { failed = failed || err; } }
+    }));
+    if (failed) {
+      running = false; busy(false);
+      const left = all.filter((x) => !isDone(x)).length;
+      msg('GitHub did not deliver ' + left + ' of ' + all.length + ' files (' + (failed && failed.message || failed) +
+          '). Type the passcode and press Open again: it continues where it stopped.', true);
+      return;
+    }
     msg('Opening…');
-    window.__PF = map;
-    document.open(); document.write(html); document.close();
+    window.__PF = have;
+    document.open(); document.write(page); document.close();
   });
 })();
 </script>
