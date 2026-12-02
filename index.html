@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>Cornell AI4S Seminar · 2 December 2026</title>
+<style>
+:root{--bg:#0B111C;--card:#121A28;--line:#26324A;--ink1:#F4F6FA;--ink2:#A9B4C4;--accent:#F0B43C;--on-accent:#13243B;--bad:#FF8A80}
+@media (prefers-color-scheme:light){:root{--bg:#F4F1EA;--card:#FFFFFF;--line:#D9D2C3;--ink1:#13243B;--ink2:#4A5A70;--accent:#B7791F;--on-accent:#FFFFFF;--bad:#B42318}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink1);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;place-items:center;padding:16px}
+main{width:100%;max-width:520px;text-align:center}
+.k{margin:0 0 10px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);font-weight:650}
+h1{margin:0 0 10px;font-size:clamp(26px,5vw,38px);line-height:1.15}
+p.sub{margin:0 0 22px;color:var(--ink2)}
+form{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+input{flex:1 1 220px;max-width:300px;height:46px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink1);font-size:17px}
+input:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button{height:46px;padding:0 22px;border-radius:10px;border:0;background:var(--accent);color:var(--on-accent);font-weight:700;font-size:16px;cursor:pointer}
+button[disabled],input[disabled]{opacity:.6;cursor:progress}
+#msg{min-height:24px;margin:16px 0 8px;color:var(--ink2);font-size:15px}
+#msg.bad{color:var(--bad)}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;visibility:hidden}
+.bar.on{visibility:visible}
+.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+</style></head>
+<body><main>
+<p class="k">Cornell AI4S Seminar · 2 December 2026</p>
+<h1>From Nano-Silica to Agentic AI</h1>
+<p class="sub">Enter the passcode to open the talk.</p>
+<form id="f" autocomplete="off"><label for="p">Passcode</label><input id="p" type="password" placeholder="Passcode" autofocus required>
+<button id="go" type="submit">Open</button></form>
+<p id="msg" role="status" aria-live="polite"></p>
+<div class="bar" id="bar" aria-hidden="true"><i id="fill"></i></div>
+</main>
+<script>
+(() => {
+  const SALT = 'plmgf8xjcNU7TUq7CIFVdA==', ITER = 600000;
+  const $ = (id) => document.getElementById(id);
+  const msg = (t, bad) => { $('msg').textContent = t; $('msg').classList.toggle('bad', !!bad); };
+  const busy = (on) => { $('p').disabled = on; $('go').disabled = on; $('bar').classList.toggle('on', on); if (!on) $('fill').style.width = '0'; };
+  const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  if (!(window.crypto && crypto.subtle)) { msg('This browser cannot unlock the talk here. Open the address in Chrome.', true); $('go').disabled = true; return; }
+  async function keyFrom(pass) {
+    const km = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({name: 'PBKDF2', salt: bytes(SALT), iterations: ITER, hash: 'SHA-256'}, km,
+                                   {name: 'AES-GCM', length: 256}, false, ['decrypt']);
+  }
+  const unlock = (key, buf) => crypto.subtle.decrypt({name: 'AES-GCM', iv: new Uint8Array(buf, 0, 12)}, key, new Uint8Array(buf, 12));
+  async function get(url, onBytes) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (!onBytes || !r.body) return r.arrayBuffer();
+    const rd = r.body.getReader(), parts = []; let n = 0;
+    for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); n += value.length; onBytes(value.length); }
+    const out = new Uint8Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
+    return out.buffer;
+  }
+  $('f').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pass = $('p').value; if (!pass) return;
+    busy(true); msg('Checking the passcode…');
+    let key, man;
+    try { key = await keyFrom(pass); man = JSON.parse(new TextDecoder().decode(await unlock(key, await get('v/m.bin')))); }
+    catch (err) {
+      busy(false); $('p').select();
+      msg(err && err.name === 'OperationError' ? 'That passcode does not open the talk.' : 'Could not reach the talk (' + (err && err.message || err) + '). Try again.', true);
+      return;
+    }
+    $('p').value = '';
+    const todo = Object.entries(man.files), map = {}; let got = 0, html = '';
+    const show = () => { msg('Unlocking the talk: ' + Math.round(got / 1e6) + ' of ' + Math.round(man.total / 1e6) + ' MB');
+                         $('fill').style.width = Math.min(100, 100 * got / man.total).toFixed(1) + '%'; };
+    show();
+    const one = async ([rel, [id, type]]) => {
+      const plain = await unlock(key, await get('v/' + id + '.bin', (k) => { got += k; show(); }));
+      if (rel === '#page') html = new TextDecoder().decode(plain);
+      else map[rel] = URL.createObjectURL(new Blob([plain], {type}));
+    };
+    try { await Promise.all(Array.from({length: 4}, async () => { while (todo.length) await one(todo.shift()); })); }
+    catch (err) { busy(false); msg('Could not unlock the talk (' + (err && err.message || err) + '). Reload the page and try again.', true); return; }
+    msg('Opening…');
+    window.__PF = map;
+    document.open(); document.write(html); document.close();
+  });
+})();
+</script>
+</body></html>
